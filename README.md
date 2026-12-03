@@ -12,6 +12,9 @@ Fungují i **tlačítka na Sonosu**: hlasitost + a − a přehrávání či pauz
 
 ![](docs/outsound.png)
 
+**Podrobný návod** (jak to funguje, ruční postup bez aplikace, opravy PipeWire a řešení problémů):
+[docs/navod.md](docs/navod.md), online také na https://claude.ai/artifact/1UNSyF7WDsKNkVT7A4cCuc
+
 ## Instalace
 
 Postup platí pro CachyOS a Arch s PipeWire. Počítač musí být ve stejné síti jako Sonos.
