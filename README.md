@@ -3,7 +3,8 @@
 Pouští zvuk z počítače s Linuxem (CachyOS, Arch, KDE) do reproduktorů **Sonos** (třeba IKEA
 Symfonisk) přes AirPlay. Aplikace **Zvuk** je jednoduché okno, ve kterém zvolíš:
 
-- **kam hraje zvuk:** Sonos, reproduktory počítače nebo monitor či televize přes HDMI,
+- **kam hraje zvuk:** Sonos, reproduktory počítače nebo monitor či televize přes HDMI. Seznam se
+  obnovuje sám, vypnutý Sonos zešedne a tlačítkem **Hledat zařízení v síti** se síť zeptá hned,
 - **hlasitost,**
 - **zpoždění Sonosu (buffer):** delší buffer znamená méně výpadků při slabé Wi-Fi, ale zvuk začne hrát později.
 

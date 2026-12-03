@@ -9,6 +9,7 @@ The buffer is the raop.latency.ms rule in
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -62,6 +63,68 @@ def pactl_json(*what):
 
 _sonos_names = {}   # ip -> friendly name (looked up in the background)
 
+# AirPlay speakers that were switched off without saying goodbye stay in Avahi's
+# cache (and so as PipeWire outputs) for a while: check that they answer.
+_reachable = {}     # (ip, port) -> True/False
+_checking = threading.Lock()
+_last_check = 0.0
+CHECK_EVERY = 10    # seconds
+
+
+def airplay_addr(sink):
+    m = re.match(r"raop_sink\..*\.(\d+\.\d+\.\d+\.\d+)\.(\d+)$", sink["name"])
+    return (m.group(1), int(m.group(2))) if m else None
+
+
+def _check_reachable(addrs):
+    if not _checking.acquire(blocking=False):
+        return
+    try:
+        for addr in addrs:
+            try:
+                socket.create_connection(addr, timeout=1.5).close()
+                _reachable[addr] = True
+            except OSError:
+                _reachable[addr] = False
+    finally:
+        _checking.release()
+
+
+def check_reachable(sinks, force=False):
+    global _last_check
+    now = time.monotonic()
+    if force or now - _last_check >= CHECK_EVERY:
+        _last_check = now
+        addrs = [a for a in map(airplay_addr, sinks) if a]
+        threading.Thread(target=_check_reachable, args=(addrs,), daemon=True).start()
+
+
+def is_reachable(sink):
+    addr = airplay_addr(sink)
+    return addr is None or _reachable.get(addr, True)
+
+
+_search = {"running": False, "result": None}
+
+
+def _search_network():
+    """Ask the network for AirPlay speakers now (new ones show up at once)."""
+    try:
+        out = subprocess.run(["avahi-browse", "-t", "-r", "-p", "_raop._tcp"],
+                             capture_output=True, text=True, timeout=8).stdout
+        found = {}  # ip -> name
+        for line in out.splitlines():
+            f = line.split(";")
+            if line.startswith("=") and f[2] == "IPv4" and len(f) > 7:
+                name = re.sub(r"\\(\d{3})", lambda m: chr(int(m.group(1))), f[3])
+                # avahi escapes UTF-8 bytes one by one: undo that
+                name = name.encode("latin-1", "replace").decode("utf-8", "replace")
+                found[f[7]] = name.split("@", 1)[-1]
+        _search["result"] = found
+    except (subprocess.SubprocessError, OSError):
+        _search["result"] = -1
+    _search["running"] = False
+
 
 def _lookup_sonos(ip):
     try:
@@ -86,6 +149,8 @@ def friendly(sink):
             _sonos_names[ip] = None
             threading.Thread(target=_lookup_sonos, args=(ip,), daemon=True).start()
         base = _sonos_names.get(ip) or desc
+        if not is_reachable(sink):
+            return f"📡  {base}   (nedostupný – vypnutý?)"
         return f"📡  {base}   (přes Wi-Fi)"
     if "Speaker" in name or "speaker" in desc.lower():
         return "💻  Reproduktory počítače"
@@ -154,12 +219,19 @@ class Window(QWidget):
         self.default = None
         self.buttons = {}          # sink name -> QPushButton
         self.user_volume_until = 0  # ignore refreshes right after the user moves the slider
+        self.search_pending = False
 
         root = QVBoxLayout(self)
 
         # 1) output
         box = QGroupBox("Kam má hrát zvuk")
-        self.out_layout = QVBoxLayout(box)
+        box_lay = QVBoxLayout(box)
+        self.out_layout = QVBoxLayout()
+        box_lay.addLayout(self.out_layout)
+        self.search = QPushButton("🔄  Hledat zařízení v síti")
+        self.search.setToolTip("Seznam se obnovuje sám. Tímhle se síť zeptá hned teď.")
+        self.search.clicked.connect(self.on_search)
+        box_lay.addWidget(self.search, 0, Qt.AlignmentFlag.AlignRight)
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         root.addWidget(box)
@@ -207,6 +279,7 @@ class Window(QWidget):
         root.addWidget(box)
 
         self.status = QLabel("")
+        self.status.setWordWrap(True)
         self.status.setFont(small)
         root.addWidget(self.status)
 
@@ -222,6 +295,20 @@ class Window(QWidget):
         sinks = [s for s in pactl_json("sinks")
                  if s["name"] == self.default or plugged_in(s)]
         sinks.sort(key=sort_key)
+        check_reachable(sinks)
+        if self.search_pending and not _search["running"]:
+            self.search_pending = False
+            self.search.setEnabled(True)
+            found = _search["result"]
+            if found is None or found == -1:
+                self.status.setText("Hledání se nepovedlo (chybí avahi?).")
+            else:
+                ours = {a[0] for a in map(airplay_addr, sinks) if a}
+                other = sorted(n for ip, n in found.items() if ip not in ours)
+                text = f"V síti je AirPlay zařízení: {len(found)}, v seznamu: {len(found) - len(other)}."
+                if other:
+                    text += "\nNejdou použít (AirPlay 2): " + ", ".join(other)
+                self.status.setText(text)
         names = [s["name"] for s in sinks]
         if names != [s["name"] for s in self.sinks]:
             for b in self.buttons.values():
@@ -244,7 +331,18 @@ class Window(QWidget):
             b = self.buttons[s["name"]]
             b.setText(friendly(s))
             b.setChecked(s["name"] == self.default)
+            b.setEnabled(is_reachable(s) or s["name"] == self.default)
         self.show_volume()
+
+    def on_search(self):
+        if _search["running"]:
+            return
+        _search["running"] = True
+        self.search_pending = True
+        self.search.setEnabled(False)
+        self.status.setText("Hledám zařízení v síti…")
+        threading.Thread(target=_search_network, daemon=True).start()
+        check_reachable(self.sinks, force=True)
 
     def current(self):
         return next((s for s in self.sinks if s["name"] == self.default), None)
