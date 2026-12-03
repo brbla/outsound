@@ -1,0 +1,26 @@
+diff --git a/src/modules/module-raop-sink.c b/src/modules/module-raop-sink.c
+index ffa50dc..2e2e9c3 100644
+--- a/src/modules/module-raop-sink.c
++++ b/src/modules/module-raop-sink.c
+@@ -1531,6 +1531,21 @@ static void rtsp_connected(void *data)
+ 	pw_properties_setf(impl->headers, "DACP-ID",
+ 			"%08X%08X", sci[0], sci[1]);
+ 
++	/* Remote control from the receiver (DACP): with Active-Remote the receiver
++	 * forwards its volume buttons to iTunes_Ctrl_<DACP-ID>._dacp._tcp as
++	 * GET /ctrl-int/1/volumeup etc. PipeWire has no DACP server; publish both IDs
++	 * on the node so a helper (sonos-tlacitka) can answer for this sink. */
++	pw_properties_setf(impl->headers, "Active-Remote", "%u", sci[0] ^ sci[1]);
++	{
++		char dacp_id[32], remote[16];
++		struct spa_dict_item items[2];
++		snprintf(dacp_id, sizeof(dacp_id), "%08X%08X", sci[0], sci[1]);
++		snprintf(remote, sizeof(remote), "%u", sci[0] ^ sci[1]);
++		items[0] = SPA_DICT_ITEM_INIT("raop.dacp-id", dacp_id);
++		items[1] = SPA_DICT_ITEM_INIT("raop.active-remote", remote);
++		rtp_stream_update_properties(impl->stream, &SPA_DICT_INIT(items, 2));
++	}
++
+ 	pw_properties_set(impl->headers, "User-Agent", DEFAULT_USER_NAME "/" PACKAGE_VERSION);
+ 
+ 	pw_rtsp_client_send(impl->rtsp, "OPTIONS", &impl->headers->dict,

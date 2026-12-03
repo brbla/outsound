@@ -7,6 +7,8 @@ Symfonisk) přes AirPlay. Aplikace **Zvuk** je jednoduché okno, ve kterém zvol
 - **hlasitost,**
 - **zpoždění Sonosu (buffer):** delší buffer znamená méně výpadků při slabé Wi-Fi, ale zvuk začne hrát později.
 
+Fungují i **tlačítka na Sonosu**: hlasitost + a − a přehrávání či pauza.
+
 ![](docs/zvuk.png)
 
 ## Instalace
@@ -20,11 +22,13 @@ cd sonos-zvuk
 ./install.sh
 ```
 
-**Firewall.** Pokud ho máš zapnutý, povol Sonosu dotazy na čas. Bez toho se Sonos nepřipojí.
-Adresu `192.168.1.0/24` nahraď rozsahem své domácí sítě.
+**Firewall.** Pokud ho máš zapnutý, povol Sonosu přístup k počítači. Bez prvního pravidla se
+Sonos nepřipojí, bez druhého nefungují jeho tlačítka. Adresu `192.168.1.0/24` nahraď rozsahem
+své domácí sítě.
 
 ```sh
 sudo ufw allow from 192.168.1.0/24 proto udp to any port 6001:6010 comment 'AirPlay (PipeWire RAOP)'
+sudo ufw allow from 192.168.1.0/24 proto tcp to any port 3689 comment 'AirPlay DACP (Sonos buttons)'
 ```
 
 **Restart zvuku.** Hudba se na pár sekund přeruší, pak se Sonos objeví mezi výstupy.
@@ -50,6 +54,7 @@ Instalace nepotřebuje `sudo` a všechno ukládá do domovské složky:
 | Opravený modul `raop-sink` | `~/.local/lib/pipewire-0.3-raopfix/` |
 | Načtení opraveného modulu | `~/.config/systemd/user/pipewire.service.d/raop-retransmit.conf` |
 | Aplikace | `~/.local/bin/sonos-zvuk`, `~/.local/share/applications/sonos-zvuk.desktop` |
+| Tlačítka na Sonosu (služba) | `~/.local/bin/sonos-tlacitka`, `~/.config/systemd/user/sonos-tlacitka.service` |
 
 **Proč opravený modul.** PipeWire 1.6 má v modulu pro AirPlay dvě chyby, kvůli kterým Sonos
 přestává hrát:
@@ -61,13 +66,19 @@ přestává hrát:
 Obojí je opravené v PipeWire na GitLabu (commity `d56d5fa8` a `593bfe23`), ale zatím ne ve
 vydané verzi. Opravy jsou ve složce `fix/`.
 
+**Proč služba pro tlačítka.** Při AirPlay Sonos hlasitost sám nemění. Stisk tlačítka pošle
+počítači (protokol DACP) a o hlasitosti rozhoduje počítač. PipeWire takové požadavky
+nepřijímá. Úprava `fix/raop-dacp.patch` proto Sonosu řekne, kam je posílat, a služba
+`sonos-tlacitka` je přijímá na portu 3689. Každý stisk pohne hlasitostí o 5 %, play a pauza
+ovládají přehrávač (třeba prohlížeč). Co služba dostala, ukáže `journalctl --user -u sonos-tlacitka`.
+
 ## Po aktualizaci PipeWire
 
 Opravený modul je přeložený pro konkrétní verzi PipeWire. Po aktualizaci balíčku `pipewire`
 spusť znovu `./install.sh` a restartuj zvuk.
 
-Pokud skript napíše, že se oprava nedá použít, nová verze PipeWire už ji nejspíš obsahuje.
-Vypni ji podle postupu v části Odinstalace.
+Pokud skript napíše, že se oprava `raop-retransmit` nebo `rtp-timestamp-continuity` nedá použít,
+nová verze PipeWire ji nejspíš už obsahuje. Odstraň ji ze skriptu `fix/build-module.sh`.
 
 ## Odinstalace
 
@@ -75,6 +86,8 @@ Vypni ji podle postupu v části Odinstalace.
 rm ~/.config/systemd/user/pipewire.service.d/raop-retransmit.conf   # opravený modul
 rm -r ~/.local/lib/pipewire-0.3-raopfix
 rm ~/.config/pipewire/pipewire.conf.d/raop-discover.conf            # AirPlay výstupy
+systemctl --user disable --now sonos-tlacitka                        # tlačítka
+rm ~/.config/systemd/user/sonos-tlacitka.service ~/.local/bin/sonos-tlacitka
 rm ~/.local/bin/sonos-zvuk ~/.local/share/applications/sonos-zvuk.desktop
 systemctl --user daemon-reload
 systemctl --user restart pipewire pipewire-pulse wireplumber

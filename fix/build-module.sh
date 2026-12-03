@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds PipeWire's raop-sink module with raop-retransmit.patch and
-# rtp-timestamp-continuity.patch for the installed
+# rtp-timestamp-continuity.patch (+ raop-dacp.patch: Sonos buttons) for the installed
 # (or given) PipeWire version, and optionally installs it for the current user.
 #
 #   ./build-module.sh              build for the installed version
@@ -41,6 +41,12 @@ if ! git -C "$SRC" apply "$REPO/rtp-timestamp-continuity.patch"; then
 	echo "rtp-timestamp-continuity.patch does not apply to PipeWire $VER." >&2
 	echo "If $VER already contains upstream commit 593bfe23 (fix the sender timestamp alignment)," >&2
 	echo "drop the patch from this script." >&2
+	git -C "$SRC" checkout -q -- .
+	exit 1
+fi
+
+if ! git -C "$SRC" apply "$REPO/raop-dacp.patch"; then
+	echo "raop-dacp.patch does not apply to PipeWire $VER; update it." >&2
 	git -C "$SRC" checkout -q -- .
 	exit 1
 fi
