@@ -1,0 +1,133 @@
+--- a/src/modules/module-raop-sink.c
++++ b/src/modules/module-raop-sink.c
+@@ -155,6 +155,9 @@ PW_LOG_TOPIC(mod_topic, "mod." NAME);
+ #define RAOP_LATENCY_MS		250
+ #define DEFAULT_LATENCY_MS	1500
+ 
++/* ~8 s of audio at 352 samples/packet, 44.1 kHz; must be a power of two */
++#define RETRANSMIT_SLOTS	1024
++
+ #define MAX_CHANNELS		SPA_AUDIO_MAX_CHANNELS
+ #define VOLUME_MAX		0.0
+ #define VOLUME_MIN		-30.0
+@@ -260,6 +263,14 @@ struct impl {
+ 	uint32_t stride;
+ 	uint32_t latency;
+ 
++	/* Copies of the last RETRANSMIT_SLOTS UDP audio packets as sent (RTP header
++	 * + payload), indexed by sequence number, so that packets the receiver
++	 * reports as lost can be sent again. */
++	uint8_t *retransmit_buf;
++	uint16_t *retransmit_len;
++	uint16_t *retransmit_seq;
++	size_t retransmit_slot_size;
++
+ 	uint32_t ssrc;
+ 	uint32_t sync;
+ 	uint32_t sync_period;
+@@ -455,6 +466,75 @@ static ssize_t send_packet(int fd, struct msghdr *msg)
+ 	return n;
+ }
+ 
++static void retransmit_store(struct impl *impl, const struct rtp_header *header,
++		const uint8_t *payload, size_t len)
++{
++	uint16_t seq = ntohs(header->sequence_number);
++	uint32_t slot = seq & (RETRANSMIT_SLOTS - 1);
++
++	if (impl->retransmit_buf == NULL) {
++		impl->retransmit_slot_size = 12 + 8 + impl->mtu;
++		impl->retransmit_buf = calloc(RETRANSMIT_SLOTS, impl->retransmit_slot_size);
++		impl->retransmit_len = calloc(RETRANSMIT_SLOTS, sizeof(uint16_t));
++		impl->retransmit_seq = calloc(RETRANSMIT_SLOTS, sizeof(uint16_t));
++		if (impl->retransmit_buf == NULL || impl->retransmit_len == NULL ||
++		    impl->retransmit_seq == NULL) {
++			free(impl->retransmit_buf);
++			free(impl->retransmit_len);
++			free(impl->retransmit_seq);
++			impl->retransmit_buf = NULL;
++			impl->retransmit_len = NULL;
++			impl->retransmit_seq = NULL;
++			return;
++		}
++	}
++	if (12 + len > impl->retransmit_slot_size)
++		return;
++
++	memcpy(impl->retransmit_buf + slot * impl->retransmit_slot_size, header, 12);
++	memcpy(impl->retransmit_buf + slot * impl->retransmit_slot_size + 12, payload, len);
++	impl->retransmit_len[slot] = 12 + len;
++	impl->retransmit_seq[slot] = seq;
++}
++
++/* Answer a receiver's retransmit request (control packet type 0x55) by sending
++ * the stored packets again on the control port, each prefixed with the 4-byte
++ * retransmit reply header 0x80 0xd6 0x00 0x01, as AirPlay receivers expect. */
++static void retransmit_send(struct impl *impl, uint16_t seq, uint16_t num)
++{
++	static const uint8_t reply_header[4] = { 0x80, 0xd6, 0x00, 0x01 };
++	uint16_t i, sent = 0;
++
++	if (impl->retransmit_buf == NULL || impl->control_fd < 0)
++		return;
++
++	num = SPA_MIN(num, (uint16_t)RETRANSMIT_SLOTS);
++	for (i = 0; i < num; i++) {
++		uint16_t s = seq + i;
++		uint32_t slot = s & (RETRANSMIT_SLOTS - 1);
++		struct iovec iov[2];
++		struct msghdr msg;
++
++		if (impl->retransmit_len[slot] == 0 || impl->retransmit_seq[slot] != s)
++			continue;
++
++		iov[0] = (struct iovec) { (void*)reply_header, sizeof(reply_header) };
++		iov[1] = (struct iovec) { impl->retransmit_buf + slot * impl->retransmit_slot_size,
++					  impl->retransmit_len[slot] };
++		spa_zero(msg);
++		msg.msg_iov = iov;
++		msg.msg_iovlen = 2;
++		if (sendmsg(impl->control_fd, &msg, MSG_NOSIGNAL) < 0)
++			pw_log_debug("error sending retransmit packet: %m");
++		else
++			sent++;
++	}
++	pw_log_debug("retransmit request seq:%u num:%u resent:%u", seq, num, sent);
++	if (sent < num)
++		pw_log_info("retransmit seq:%u num:%u: only %u packets still buffered",
++				seq, num, sent);
++}
++
+ static void stream_send_packet(void *data, struct iovec *iov, size_t iovlen)
+ {
+ 	struct impl *impl = data;
+@@ -519,6 +599,9 @@ static void stream_send_packet(void *data, struct iovec *iov, size_t iovlen)
+ 	pw_log_debug("raop sending %zu", out_vec[0].iov_len + out_vec[1].iov_len + out_vec[2].iov_len);
+ 
+ 	send_packet(impl->server_fd, &msg);
++
++	if (impl->protocol == PROTO_UDP)
++		retransmit_store(impl, header, (uint8_t*)out, len);
+ }
+ 
+ static int create_udp_socket(struct impl *impl, uint16_t *port)
+@@ -699,8 +782,8 @@ on_control_source_io(void *data, int fd, uint32_t mask)
+ 
+ 		switch (hdr >> 16 & 0xff) {
+ 		case 0xd5:
+-			pw_log_debug("retransmit request seq:%u num:%u", seq, num);
+ 			/* retransmit request */
++			retransmit_send(impl, seq, num);
+ 			break;
+ 		}
+ 	}
+@@ -1725,6 +1808,9 @@ static void impl_destroy(struct impl *impl)
+ 	pw_properties_free(impl->stream_props);
+ 	pw_properties_free(impl->props);
+ 	free(impl->password);
++	free(impl->retransmit_buf);
++	free(impl->retransmit_len);
++	free(impl->retransmit_seq);
+ 	free(impl);
+ }
+ 

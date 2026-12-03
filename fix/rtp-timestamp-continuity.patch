@@ -1,0 +1,37 @@
+diff --git a/src/modules/module-rtp/audio.c b/src/modules/module-rtp/audio.c
+index e03ae7c..1792cc4 100644
+--- a/src/modules/module-rtp/audio.c
++++ b/src/modules/module-rtp/audio.c
+@@ -705,8 +705,18 @@ static void rtp_audio_process_capture(void *data)
+ 	 * that resynchronization is needed, then this will be done immediately below. */
+ 
+ 	if (!impl->have_sync) {
+-		if (!impl->direct_timestamp)
+-			impl->ts_align = actual_timestamp - impl->ring.readindex;
++		if (!impl->direct_timestamp) {
++			/* Keep the RTP timestamps continuous: the next packet carries the
++			 * timestamp that would have come next. Recomputing ts_align from
++			 * scratch made the timestamps jump to an unrelated value whenever the
++			 * driver changed (clock.position of another clock), and receivers
++			 * such as Sonos then stay silent. Upstream: 593bfe23. */
++			if (impl->ts_align_valid)
++				impl->ts_align += impl->ring.readindex - actual_timestamp;
++			else
++				impl->ts_align = actual_timestamp - impl->ring.readindex;
++			impl->ts_align_valid = true;
++		}
+ 		pw_log_info("(re)sync to timestamp:%u seq:%u ts_offset:%u ts_align:%u SSRC:%u",
+ 				actual_timestamp, impl->seq, impl->ts_offset, impl->ts_align, impl->ssrc);
+ 		spa_ringbuffer_read_update(&impl->ring, actual_timestamp);
+diff --git a/src/modules/module-rtp/stream.c b/src/modules/module-rtp/stream.c
+index fb549a0..5832a39 100644
+--- a/src/modules/module-rtp/stream.c
++++ b/src/modules/module-rtp/stream.c
+@@ -115,6 +115,7 @@ struct impl {
+ 	uint32_t header_size;
+ 	uint32_t payload_size;
+ 	uint32_t ts_align;
++	unsigned int ts_align_valid:1;
+ 
+ 	struct spa_ringbuffer ring;
+ 	uint8_t buffer[BUFFER_SIZE];

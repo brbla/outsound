@@ -1,0 +1,4 @@
+#pragma once
+#define PACKAGE_VERSION "@VERSION@"
+#define PACKAGE "pipewire"
+#define GETTEXT_PACKAGE "pipewire"
