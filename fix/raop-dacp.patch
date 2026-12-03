@@ -9,7 +9,7 @@ index ffa50dc..2e2e9c3 100644
 +	/* Remote control from the receiver (DACP): with Active-Remote the receiver
 +	 * forwards its volume buttons to iTunes_Ctrl_<DACP-ID>._dacp._tcp as
 +	 * GET /ctrl-int/1/volumeup etc. PipeWire has no DACP server; publish both IDs
-+	 * on the node so a helper (sonos-tlacitka) can answer for this sink. */
++	 * on the node so a helper (outsound-buttons) can answer for this sink. */
 +	pw_properties_setf(impl->headers, "Active-Remote", "%u", sci[0] ^ sci[1]);
 +	{
 +		char dacp_id[32], remote[16];

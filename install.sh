@@ -2,8 +2,8 @@
 # Installs everything for the current user (no sudo):
 #   1. AirPlay outputs in PipeWire (Sonos found automatically on the home network)
 #   2. the fixed raop-sink module (no dropouts), built for the installed PipeWire
-#   3. the "Zvuk" app (menu entry + ~/.local/bin/sonos-zvuk)
-#   4. sonos-tlacitka: volume/play buttons on the Sonos during AirPlay (user service)
+#   3. the "OutSound" app (menu entry + ~/.local/bin/outsound)
+#   4. outsound-buttons: volume/play buttons on the Sonos during AirPlay (user service)
 # The firewall rules need sudo; see README.md.
 set -e
 cd "$(dirname "$0")"
@@ -29,33 +29,38 @@ fi
 echo "== 2/4 Opravený modul raop-sink (stahuje zdroj PipeWire, chvíli to trvá)"
 fix/build-module.sh --install >/dev/null
 
-echo "== 3/4 Aplikace Zvuk"
-install -Dm755 app/sonos-zvuk.py "$HOME/.local/bin/sonos-zvuk"
+echo "== 3/4 Aplikace OutSound"
+# Older versions were called "Zvuk" (sonos-zvuk, sonos-tlacitka): remove them.
+systemctl --user disable --now sonos-tlacitka >/dev/null 2>&1 || true
+rm -f "$HOME/.local/bin/sonos-zvuk" "$HOME/.local/bin/sonos-tlacitka" \
+      "$HOME/.local/share/applications/sonos-zvuk.desktop" \
+      "$HOME/.config/systemd/user/sonos-tlacitka.service"
+install -Dm755 app/outsound.py "$HOME/.local/bin/outsound"
 mkdir -p "$HOME/.local/share/applications"
-cat > "$HOME/.local/share/applications/sonos-zvuk.desktop" <<EOF
+cat > "$HOME/.local/share/applications/outsound.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Zvuk
+Name=OutSound
 GenericName=Výstup a hlasitost zvuku
 Comment=Kam hraje zvuk (Sonos, reproduktory), hlasitost a buffer Sonosu
-Exec=$HOME/.local/bin/sonos-zvuk
+Exec=$HOME/.local/bin/outsound
 Icon=audio-speakers
 Terminal=false
 Categories=AudioVideo;Audio;
-Keywords=sonos;airplay;hlasitost;reproduktor;
+Keywords=sonos;airplay;zvuk;výstup;hlasitost;reproduktor;
 EOF
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 
-echo "== 4/4 Tlačítka na Sonosu (služba sonos-tlacitka)"
-install -Dm755 app/sonos-tlacitka.py "$HOME/.local/bin/sonos-tlacitka"
+echo "== 4/4 Tlačítka na Sonosu (služba outsound-buttons)"
+install -Dm755 app/outsound-buttons.py "$HOME/.local/bin/outsound-buttons"
 mkdir -p "$HOME/.config/systemd/user"
-cat > "$HOME/.config/systemd/user/sonos-tlacitka.service" <<EOF
+cat > "$HOME/.config/systemd/user/outsound-buttons.service" <<EOF
 [Unit]
 Description=Sonos volume buttons during AirPlay (DACP helper)
 After=pipewire.service
 
 [Service]
-ExecStart=/usr/bin/python3 -u $HOME/.local/bin/sonos-tlacitka
+ExecStart=/usr/bin/python3 -u $HOME/.local/bin/outsound-buttons
 Restart=on-failure
 RestartSec=10
 
@@ -63,10 +68,10 @@ RestartSec=10
 WantedBy=default.target
 EOF
 systemctl --user daemon-reload
-systemctl --user enable sonos-tlacitka >/dev/null 2>&1
-systemctl --user restart sonos-tlacitka
+systemctl --user enable outsound-buttons >/dev/null 2>&1
+systemctl --user restart outsound-buttons
 
 echo
 echo "Hotovo. Zbývá restartovat zvuk (hudba se na pár sekund přeruší):"
 echo "  systemctl --user restart pipewire pipewire-pulse wireplumber"
-echo "Pak spusť z nabídky aplikaci „Zvuk“."
+echo "Pak spusť z nabídky aplikaci „OutSound“."

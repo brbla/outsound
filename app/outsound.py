@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zvuk – simple window for choosing the audio output (speakers, HDMI, Sonos over
+"""OutSound – simple window for choosing the audio output (speakers, HDMI, Sonos over
 AirPlay), its volume, and the Sonos buffer length. Uses only pactl/systemctl, so it
 works on any PipeWire desktop (CachyOS/KDE) without anything else running.
 
@@ -26,7 +26,7 @@ CONF_TEMPLATE = """\
 # AirPlay (RAOP) outputs: Sonos speakers, HomePods, Apple TV.
 # Encryption is picked per device from its "et" record (Sonos: auth_setup, not RSA).
 # Sonos over Wi-Fi: receiver buffer (raop.latency.ms) so short Wi-Fi stalls aren't heard.
-# The "Zvuk" app (sonos-zvuk) changes the number below.
+# The "OutSound" app (outsound) changes the number below.
 context.modules = [
     {   name = libpipewire-module-raop-discover
         args = {
@@ -208,7 +208,7 @@ def write_buffer_ms(ms):
 class Window(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Zvuk")
+        self.setWindowTitle("OutSound")
         self.setWindowIcon(QIcon.fromTheme("audio-speakers"))
         self.setMinimumWidth(460)
         f = self.font()
@@ -434,8 +434,8 @@ class Window(QWidget):
 
 def main():
     app = QApplication(sys.argv)
-    app.setApplicationName("Zvuk")
-    app.setDesktopFileName("sonos-zvuk")
+    app.setApplicationName("OutSound")
+    app.setDesktopFileName("outsound")
     w = Window()
     w.show()
     return app.exec()

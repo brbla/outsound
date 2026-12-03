@@ -134,7 +134,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def reply(self, code=204):
         self.send_response(code)
         self.send_header("Content-Length", "0")
-        self.send_header("DAAP-Server", "sonos-tlacitka/1.0")
+        self.send_header("DAAP-Server", "outsound-buttons/1.0")
         self.end_headers()
 
     def do_GET(self):
