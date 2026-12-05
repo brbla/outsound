@@ -1,5 +1,7 @@
 # OutSound – Sonos jako reproduktor počítače s Linuxem
 
+**English:** [README.en.md](README.en.md)
+
 Pouští zvuk z počítače s Linuxem (CachyOS, Arch, KDE) do reproduktorů **Sonos** (třeba IKEA
 Symfonisk) přes AirPlay. Aplikace **OutSound** je jednoduché okno, ve kterém zvolíš:
 
