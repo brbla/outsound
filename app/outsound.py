@@ -44,6 +44,19 @@ DEFAULT_BUFFER_MS = 3000
 LATENCY_RE = re.compile(r"raop\.latency\.ms\s*=\s*(\d+)")
 ENV = dict(os.environ, LC_ALL="C")
 
+# Czech on a Czech system, English everywhere else.
+CZECH = next((os.environ[v] for v in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(v)),
+             "").startswith("cs")
+
+
+def tr(cs, en):
+    return cs if CZECH else en
+
+
+def seconds(ms):
+    text = f"{ms / 1000:g} s"
+    return text.replace(".", ",") if CZECH else text
+
 
 def run(*args):
     try:
@@ -150,15 +163,15 @@ def friendly(sink):
             threading.Thread(target=_lookup_sonos, args=(ip,), daemon=True).start()
         base = _sonos_names.get(ip) or desc
         if not is_reachable(sink):
-            return f"📡  {base}   (nedostupný – vypnutý?)"
-        return f"📡  {base}   (přes Wi-Fi)"
+            return f"📡  {base}   " + tr("(nedostupný – vypnutý?)", "(unavailable – switched off?)")
+        return f"📡  {base}   " + tr("(přes Wi-Fi)", "(over Wi-Fi)")
     if "Speaker" in name or "speaker" in desc.lower():
-        return "💻  Reproduktory počítače"
+        return "💻  " + tr("Reproduktory počítače", "Computer speakers")
     m = re.search(r"HDMI(\d+)", name)
     if m:
-        return f"🖥  Monitor / televize (HDMI {m.group(1)})"
+        return "🖥  " + tr("Monitor / televize", "Monitor / TV") + f" (HDMI {m.group(1)})"
     if "Headphones" in name or "headphone" in desc.lower():
-        return "🎧  Sluchátka"
+        return "🎧  " + tr("Sluchátka", "Headphones")
     if name.startswith("bluez"):
         return f"🎧  {desc}   (Bluetooth)"
     return f"🔈  {desc}"
@@ -224,12 +237,13 @@ class Window(QWidget):
         root = QVBoxLayout(self)
 
         # 1) output
-        box = QGroupBox("Kam má hrát zvuk")
+        box = QGroupBox(tr("Kam má hrát zvuk", "Where to play sound"))
         box_lay = QVBoxLayout(box)
         self.out_layout = QVBoxLayout()
         box_lay.addLayout(self.out_layout)
-        self.search = QPushButton("🔄  Hledat zařízení v síti")
-        self.search.setToolTip("Seznam se obnovuje sám. Tímhle se síť zeptá hned teď.")
+        self.search = QPushButton("🔄  " + tr("Hledat zařízení v síti", "Search the network"))
+        self.search.setToolTip(tr("Seznam se obnovuje sám. Tímhle se síť zeptá hned teď.",
+                                   "The list updates by itself. This asks the network right now."))
         self.search.clicked.connect(self.on_search)
         box_lay.addWidget(self.search, 0, Qt.AlignmentFlag.AlignRight)
         self.group = QButtonGroup(self)
@@ -237,11 +251,11 @@ class Window(QWidget):
         root.addWidget(box)
 
         # 2) volume
-        box = QGroupBox("Hlasitost")
+        box = QGroupBox(tr("Hlasitost", "Volume"))
         lay = QHBoxLayout(box)
         self.mute = QPushButton("🔊")
         self.mute.setCheckable(True)
-        self.mute.setToolTip("Ztlumit / zapnout zvuk")
+        self.mute.setToolTip(tr("Ztlumit / zapnout zvuk", "Mute / unmute"))
         self.mute.setFixedWidth(56)
         self.mute.toggled.connect(self.on_mute)
         self.slider = QSlider(Qt.Orientation.Horizontal)
@@ -257,20 +271,22 @@ class Window(QWidget):
         root.addWidget(box)
 
         # 3) Sonos buffer
-        box = QGroupBox("Zpoždění Sonosu (buffer)")
+        box = QGroupBox(tr("Zpoždění Sonosu (buffer)", "Sonos delay (buffer)"))
         lay = QVBoxLayout(box)
         row = QHBoxLayout()
         self.buffer = QComboBox()
         for ms in BUFFERS_MS:
-            self.buffer.addItem(f"{ms / 1000:g} s".replace(".", ","), ms)
-        self.apply = QPushButton("Použít")
+            self.buffer.addItem(seconds(ms), ms)
+        self.apply = QPushButton(tr("Použít", "Apply"))
         self.apply.clicked.connect(self.on_apply_buffer)
         self.buffer.currentIndexChanged.connect(self.update_apply)
         row.addWidget(self.buffer, 1)
         row.addWidget(self.apply)
         lay.addLayout(row)
-        hint = QLabel("Delší = méně výpadků při slabé Wi-Fi, ale zvuk začne hrát později.\n"
-                      "Při změně se zvuk na pár sekund přeruší.")
+        hint = QLabel(tr("Delší = méně výpadků při slabé Wi-Fi, ale zvuk začne hrát později.\n"
+                         "Při změně se zvuk na pár sekund přeruší.",
+                         "Longer = fewer dropouts on weak Wi-Fi, but the sound starts later.\n"
+                         "Changing it interrupts the sound for a few seconds."))
         hint.setWordWrap(True)
         small = QFont(self.font())
         small.setPointSizeF(self.font().pointSizeF() * 0.8)
@@ -301,13 +317,15 @@ class Window(QWidget):
             self.search.setEnabled(True)
             found = _search["result"]
             if found is None or found == -1:
-                self.status.setText("Hledání se nepovedlo (chybí avahi?).")
+                self.status.setText(tr("Hledání se nepovedlo (chybí avahi?).",
+                                           "The search failed (is avahi missing?)."))
             else:
                 ours = {a[0] for a in map(airplay_addr, sinks) if a}
                 other = sorted(n for ip, n in found.items() if ip not in ours)
-                text = f"V síti je AirPlay zařízení: {len(found)}, v seznamu: {len(found) - len(other)}."
+                text = tr(f"V síti je AirPlay zařízení: {len(found)}, v seznamu: {len(found) - len(other)}.",
+                          f"AirPlay devices on the network: {len(found)}, in the list: {len(found) - len(other)}.")
                 if other:
-                    text += "\nNejdou použít (AirPlay 2): " + ", ".join(other)
+                    text += "\n" + tr("Nejdou použít (AirPlay 2): ", "Can't be used (AirPlay 2): ") + ", ".join(other)
                 self.status.setText(text)
         names = [s["name"] for s in sinks]
         if names != [s["name"] for s in self.sinks]:
@@ -325,7 +343,7 @@ class Window(QWidget):
                 self.out_layout.addWidget(b)
                 self.buttons[s["name"]] = b
             if not sinks:
-                self.status.setText("Žádný zvukový výstup nenalezen.")
+                self.status.setText(tr("Žádný zvukový výstup nenalezen.", "No audio output found."))
         self.sinks = sinks
         for s in sinks:
             b = self.buttons[s["name"]]
@@ -340,7 +358,7 @@ class Window(QWidget):
         _search["running"] = True
         self.search_pending = True
         self.search.setEnabled(False)
-        self.status.setText("Hledám zařízení v síti…")
+        self.status.setText(tr("Hledám zařízení v síti…", "Searching the network…"))
         threading.Thread(target=_search_network, daemon=True).start()
         check_reachable(self.sinks, force=True)
 
@@ -353,7 +371,8 @@ class Window(QWidget):
         for si in pactl_json("sink-inputs"):
             run("pactl", "move-sink-input", str(si["index"]), name)
             moved += 1
-        self.status.setText("Výstup přepnut." if moved else "Výstup přepnut (zatím nic nehraje).")
+        self.status.setText(tr("Výstup přepnut.", "Output switched.") if moved else
+                            tr("Výstup přepnut (zatím nic nehraje).", "Output switched (nothing is playing yet)."))
         self.user_volume_until = 0
         self.refresh()
 
@@ -400,7 +419,7 @@ class Window(QWidget):
         ms = self.buffer_ms or DEFAULT_BUFFER_MS
         i = self.buffer.findData(ms)
         if i < 0:
-            self.buffer.addItem(f"{ms / 1000:g} s".replace(".", ","), ms)
+            self.buffer.addItem(seconds(ms), ms)
             i = self.buffer.count() - 1
         self.buffer.blockSignals(True)
         self.buffer.setCurrentIndex(i)
@@ -413,22 +432,26 @@ class Window(QWidget):
     def on_apply_buffer(self):
         ms = self.buffer.currentData()
         ok = QMessageBox.question(
-            self, "Změnit buffer",
-            f"Nastavit buffer Sonosu na {self.buffer.currentText()}?\n\n"
-            "Zvuk se na pár sekund přeruší.")
+            self, tr("Změnit buffer", "Change buffer"),
+            tr(f"Nastavit buffer Sonosu na {self.buffer.currentText()}?\n\n"
+               "Zvuk se na pár sekund přeruší.",
+               f"Set the Sonos buffer to {self.buffer.currentText()}?\n\n"
+               "The sound will stop for a few seconds."))
         if ok != QMessageBox.StandardButton.Yes:
             return
         try:
             write_buffer_ms(ms)
         except OSError as e:
-            QMessageBox.warning(self, "Chyba", f"Nastavení se nepodařilo uložit:\n{e}")
+            QMessageBox.warning(self, tr("Chyba", "Error"),
+                                tr("Nastavení se nepodařilo uložit:", "Could not save the setting:") + f"\n{e}")
             return
-        self.status.setText("Restartuji zvuk…")
+        self.status.setText(tr("Restartuji zvuk…", "Restarting audio…"))
         self.apply.setEnabled(False)
         subprocess.Popen(["systemctl", "--user", "restart",
                           "pipewire.service", "pipewire-pulse.service", "wireplumber.service"])
         QTimer.singleShot(4000, lambda: self.status.setText(
-            "Hotovo. Sonos se znovu objeví do pár sekund."))
+            tr("Hotovo. Sonos se znovu objeví do pár sekund.",
+               "Done. Sonos will be back in a few seconds.")))
         self.load_buffer()
 
 

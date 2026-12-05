@@ -41,13 +41,16 @@ cat > "$HOME/.local/share/applications/outsound.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=OutSound
-GenericName=Výstup a hlasitost zvuku
-Comment=Kam hraje zvuk (Sonos, reproduktory), hlasitost a buffer Sonosu
+GenericName=Audio output and volume
+GenericName[cs]=Výstup a hlasitost zvuku
+Comment=Where the sound plays (Sonos, speakers), volume and the Sonos buffer
+Comment[cs]=Kam hraje zvuk (Sonos, reproduktory), hlasitost a buffer Sonosu
 Exec=$HOME/.local/bin/outsound
 Icon=audio-speakers
 Terminal=false
 Categories=AudioVideo;Audio;
-Keywords=sonos;airplay;zvuk;výstup;hlasitost;reproduktor;
+Keywords=sonos;airplay;sound;output;volume;speaker;
+Keywords[cs]=sonos;airplay;zvuk;výstup;hlasitost;reproduktor;
 EOF
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 
