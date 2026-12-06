@@ -115,6 +115,11 @@ systemctl --user daemon-reload
 systemctl --user restart pipewire pipewire-pulse wireplumber
 ```
 
+## Thanks
+
+Thanks to Jakub ([@kubva8-max](https://github.com/kubva8-max)) for testing on a fresh install
+and fixing the installer.
+
 ## License
 
 MIT, like PipeWire, which the fixed module comes from.
@@ -230,6 +235,11 @@ rm ~/.local/bin/outsound ~/.local/share/applications/outsound.desktop
 systemctl --user daemon-reload
 systemctl --user restart pipewire pipewire-pulse wireplumber
 ```
+
+## Poděkování
+
+Díky Jakubovi ([@kubva8-max](https://github.com/kubva8-max)) za vyzkoušení na čisté instalaci
+a opravu instalace.
 
 ## Licence
 
