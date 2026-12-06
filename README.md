@@ -34,10 +34,10 @@ cd outsound
 ./install.sh
 ```
 
-The script checks what is missing and offers to install it (packages, Avahi), adds the
-firewall rules for your home network if ufw or firewalld is on, restarts audio (music stops for a
-few seconds) and checks that the Sonos showed up. Anything that needs `sudo` is asked first;
-`./install.sh -y` says yes to everything. If something breaks later (a package removed, Avahi
+The script checks what is missing (packages, Avahi, firewall rules for your home network if ufw
+or firewalld is on), says what it will do and asks once. Then it installs everything, restarts
+audio (music stops for a few seconds) and checks that the Sonos showed up. You type the `sudo`
+password yourself; `./install.sh -y` says yes without asking. If something breaks later (a package removed, Avahi
 off, the firewall blocking the Sonos), the OutSound window says what's wrong and offers a fix.
 
 **Firewall by hand.** Without the first rule the Sonos won't play, without the second its buttons
@@ -157,10 +157,10 @@ cd outsound
 ./install.sh
 ```
 
-Skript zkontroluje, co chybí, a nabídne instalaci (balíčky, Avahi). Když běží ufw nebo
-firewalld, přidá pravidla pro tvou domácí síť. Nakonec restartuje zvuk (hudba se na pár sekund
-přeruší) a ověří, že se Sonos objevil. Na všechno, co potřebuje `sudo`, se nejdřív zeptá;
-`./install.sh -y` odpoví na všechno ano. Když se později něco pokazí (odinstalovaný balíček,
+Skript zkontroluje, co chybí (balíčky, Avahi, a když běží ufw nebo firewalld, i pravidla pro
+tvou domácí síť), řekne, co udělá, a zeptá se jednou. Pak vše nainstaluje, restartuje zvuk (hudba
+se na pár sekund přeruší) a ověří, že se Sonos objevil. Heslo pro `sudo` zadáváš ty;
+`./install.sh -y` se nic neptá. Když se později něco pokazí (odinstalovaný balíček,
 vypnuté Avahi, firewall blokuje Sonos), okno OutSound napíše, co je špatně, a nabídne opravu.
 
 **Firewall ručně.** Bez prvního pravidla Sonos nehraje, bez druhého nefungují jeho tlačítka.

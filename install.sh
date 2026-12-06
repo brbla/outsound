@@ -1,13 +1,14 @@
 #!/bin/sh
 # Installs everything for the current user, so that it works on the first try:
-#   0. checks what is missing (packages, Avahi) and offers to install it
+#   0. finds what is missing (packages, Avahi, firewall rules), says what it will do
+#      and asks ONCE; the sudo password is typed by you
 #   1. AirPlay outputs in PipeWire (Sonos found automatically on the home network)
 #   2. the fixed raop-sink module (no dropouts), built for the installed PipeWire
 #   3. the "OutSound" app (menu entry + ~/.local/bin/outsound)
 #   4. outsound-buttons: volume/play buttons on the Sonos during AirPlay (user service)
 #   5. firewall rules for the real home network (ufw / firewalld), if a firewall is on
 #   6. restarts the audio and checks that the Sonos outputs appeared
-# Everything that needs sudo is asked first; `./install.sh -y` answers yes to all.
+# Safe to run again: it only does what is missing.   ./install.sh -y = yes to all
 set -e
 cd "$(dirname "$0")"
 
@@ -23,12 +24,7 @@ ask() {
     case "$answer" in [nN]*) return 1 ;; *) return 0 ;; esac
 }
 
-need_sudo() {   # print the command, run it if the user agrees; 1 = not done
-    echo "   sudo $*"
-    if ask "   Spustit teď?"; then sudo "$@"; else return 1; fi
-}
-
-# ---- 0. what is missing -----------------------------------------------------
+# ---- 0. what is missing, the plan, one question --------------------------------
 pw_moddir() {
     pkg-config --variable=moduledir libpipewire-0.3 2>/dev/null || echo /usr/lib/pipewire-0.3
 }
@@ -47,26 +43,61 @@ check_missing() {
     return 0
 }
 
-echo "== 0/6 Kontrola balíčků"
+echo "== 0/6 Kontrola"
 check_missing
+if [ -n "$missing" ] && ! command -v pacman >/dev/null; then
+    echo "Chybí:$missing" >&2
+    echo "Tohle není Arch/CachyOS: nainstaluj ekvivalenty těch balíčků sám a spusť ./install.sh znovu." >&2
+    exit 1
+fi
+avahi_off=0
+systemctl is-active --quiet avahi-daemon 2>/dev/null || avahi_off=1
+
+# The home network = the network of the interface with the default route (not the
+# first private network in the list: Docker, VPN or libvirt bridges sort before it).
+dev=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i+1); exit}}')
+net=
+[ -n "$dev" ] && net=$(ip -4 route show scope link dev "$dev" 2>/dev/null | awk '$1 ~ /\// {print $1; exit}')
+if systemctl is-active --quiet ufw 2>/dev/null; then
+    fw=ufw
+elif systemctl is-active --quiet firewalld 2>/dev/null; then
+    fw=firewalld
+else
+    fw=
+fi
+
+echo
+echo "Udělám tohle:"
+[ -n "$missing" ] && echo " • nainstaluju balíčky (sudo):$missing"
+[ "$avahi_off" = 1 ] && echo " • zapnu Avahi, bez něj se Sonos v síti nenajde (sudo systemctl enable --now avahi-daemon)"
+echo " • zapnu AirPlay výstupy, přeložím opravený modul raop-sink (stáhne zdroj PipeWire),"
+echo "   nainstaluju aplikaci OutSound a službu pro tlačítka na Sonosu"
+[ -n "$fw" ] && [ -n "$net" ] &&
+    echo " • povolím ve firewallu $fw AirPlay z domácí sítě $net (rozhraní $dev) (sudo)"
+echo " • restartuju zvuk: hudba se na pár sekund přeruší"
+echo
+if ! ask "Pokračovat?"; then
+    echo "Nic jsem neměnil. Spusť ./install.sh v terminálu (nebo ./install.sh -y)." >&2
+    exit 1
+fi
+
 if [ -n "$missing" ]; then
-    echo "Chybí balíčky:$missing"
-    if command -v pacman >/dev/null; then
-        # shellcheck disable=SC2086
-        need_sudo pacman -S --needed $missing || true
-        check_missing
+    echo "== Instaluji balíčky:$missing"
+    # shellcheck disable=SC2086
+    if ! sudo pacman -S --needed $missing; then
+        echo "Instalace se nepovedla. Když pacman hlásí chybu 404 nebo konflikt verzí, je databáze" >&2
+        echo "balíčků zastaralá: aktualizuj nejdřív celý systém (sudo pacman -Syu) a spusť ./install.sh znovu." >&2
+        exit 1
     fi
+    check_missing
     if [ -n "$missing" ]; then
-        echo "Bez nich to nebude fungovat. Nainstaluj je (Arch/CachyOS: sudo pacman -S --needed$missing)" >&2
-        echo "a spusť ./install.sh znovu." >&2
+        echo "Pořád chybí:$missing. Bez nich to nebude fungovat." >&2
         exit 1
     fi
 fi
-echo "   balíčky v pořádku"
-if ! systemctl is-active --quiet avahi-daemon 2>/dev/null; then
-    echo "avahi-daemon neběží: bez něj se Sonos v síti nenajde."
-    need_sudo systemctl enable --now avahi-daemon ||
-        echo "   Bez Avahi se Sonos nenajde. Zapni ho později stejným příkazem." >&2
+if [ "$avahi_off" = 1 ]; then
+    sudo systemctl enable --now avahi-daemon ||
+        echo "   Avahi se nezapnulo, Sonos se nenajde. Zkus: sudo systemctl enable --now avahi-daemon" >&2
 fi
 
 # ---- 1. AirPlay outputs -----------------------------------------------------
@@ -135,66 +166,41 @@ systemctl --user restart outsound-buttons
 
 # ---- 5. firewall ------------------------------------------------------------
 echo "== 5/6 Firewall"
-# The home network = the network of the interface with the default route (not the
-# first private network in the list: Docker, VPN or libvirt bridges sort before it).
-dev=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i+1); exit}}')
-net=
-[ -n "$dev" ] && net=$(ip -4 route show scope link dev "$dev" 2>/dev/null | awk '$1 ~ /\// {print $1; exit}')
-if systemctl is-active --quiet ufw 2>/dev/null; then
-    fw=ufw
-elif systemctl is-active --quiet firewalld 2>/dev/null; then
-    fw=firewalld
-else
-    fw=
-fi
 if [ -z "$fw" ]; then
     echo "   ufw ani firewalld neběží, není co nastavovat."
 elif [ -z "$net" ]; then
     echo "   Nepodařilo se zjistit domácí síť (žádná výchozí trasa). Pravidla nastav podle README." >&2
+elif [ "$fw" = ufw ]; then
+    # ufw skips rules that already exist
+    sudo sh -c "ufw allow from $net proto udp to any port 6001:6010 comment 'AirPlay (PipeWire RAOP)' && ufw allow from $net proto tcp to any port 3689 comment 'AirPlay DACP (Sonos buttons)'" ||
+        echo "   Pravidla se nepřidala. Bez nich Sonos mlčí a asi za 30 s zmizí. Viz README, Firewall." >&2
 else
-    echo "   Firewall $fw je zapnutý. Bez pravidel pro tvou síť ($net, rozhraní $dev)"
-    echo "   Sonos po výběru mlčí a asi za 30 s zmizí a nefungují jeho tlačítka."
-    if [ "$fw" = ufw ]; then
-        # ufw skips rules that already exist
-        need_sudo sh -c "ufw allow from $net proto udp to any port 6001:6010 comment 'AirPlay (PipeWire RAOP)' && ufw allow from $net proto tcp to any port 3689 comment 'AirPlay DACP (Sonos buttons)'" ||
-            echo "   Bez pravidel Sonos hrát nebude. Viz README, Firewall." >&2
-    else
-        # rich rules in the default zone: only this network, zones stay as they are
-        need_sudo sh -c "firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=$net port port=6001-6010 protocol=udp accept' && firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=$net port port=3689 protocol=tcp accept' && firewall-cmd --reload" ||
-            echo "   Bez pravidel Sonos hrát nebude. Viz README, Firewall." >&2
-    fi
+    # rich rules in the default zone: only this network, zones stay as they are
+    sudo sh -c "firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=$net port port=6001-6010 protocol=udp accept' && firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=$net port port=3689 protocol=tcp accept' && firewall-cmd --reload" ||
+        echo "   Pravidla se nepřidala. Bez nich Sonos mlčí a asi za 30 s zmizí. Viz README, Firewall." >&2
 fi
 
 # ---- 6. restart and check ---------------------------------------------------
 echo "== 6/6 Restart zvuku"
 units="pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service wireplumber.service"
-echo "   Nové nastavení platí až po restartu zvuku (hudba se na pár sekund přeruší)."
-if ask "   Restartovat zvuk teď?"; then
-    # reset-failed: after a failed start (start-limit-hit) a plain restart is refused
-    # shellcheck disable=SC2086
-    systemctl --user reset-failed $units 2>/dev/null || true
-    systemctl --user restart pipewire pipewire-pulse wireplumber || true
-    printf '   Čekám na výstupy AirPlay'
-    n=0
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-        sleep 1; printf '.'
-        n=$(pactl list sinks short 2>/dev/null | grep -c raop_sink || true)
-        [ "$n" -gt 0 ] && break
-    done
-    echo
-    if ! systemctl --user is-active --quiet pipewire; then
-        echo "   PipeWire se nespustil. Log: journalctl --user -u pipewire -n 30" >&2
-        exit 1
-    elif [ "$n" -gt 0 ]; then
-        echo "   Výstupů AirPlay: $n. Hotovo, spusť z nabídky aplikaci „OutSound“."
-    else
-        echo "   Zvuk běží, ale AirPlay výstup zatím žádný. Je Sonos zapnutý a ve stejné síti?"
-        echo "   Zkus avahi-browse -rt _raop._tcp. Aplikace „OutSound“ taky napoví, co chybí."
-    fi
+# reset-failed: after a failed start (start-limit-hit) a plain restart is refused
+# shellcheck disable=SC2086
+systemctl --user reset-failed $units 2>/dev/null || true
+systemctl --user restart pipewire pipewire-pulse wireplumber || true
+printf '   Čekám na výstupy AirPlay'
+n=0
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 1; printf '.'
+    n=$(pactl list sinks short 2>/dev/null | grep -c raop_sink || true)
+    [ "$n" -gt 0 ] && break
+done
+echo
+if ! systemctl --user is-active --quiet pipewire; then
+    echo "   PipeWire se nespustil. Log: journalctl --user -u pipewire -n 30" >&2
+    exit 1
+elif [ "$n" -gt 0 ]; then
+    echo "   Výstupů AirPlay: $n. Hotovo, spusť z nabídky aplikaci „OutSound“."
 else
-    echo
-    echo "Hotovo. Zbývá restartovat zvuk:"
-    echo "  systemctl --user reset-failed $units"
-    echo "  systemctl --user restart pipewire pipewire-pulse wireplumber"
-    echo "Pak spusť z nabídky aplikaci „OutSound“."
+    echo "   Zvuk běží, ale AirPlay výstup zatím žádný. Je Sonos zapnutý a ve stejné síti?"
+    echo "   Zkus avahi-browse -rt _raop._tcp. Aplikace „OutSound“ taky napoví, co chybí."
 fi
