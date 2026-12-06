@@ -34,20 +34,27 @@ cd outsound
 ./install.sh
 ```
 
-**Firewall.** If you have one enabled, let the Sonos reach the computer. Without the first rule
-the Sonos won't connect, without the second its buttons won't work. Replace `192.168.1.0/24`
-with your home network (`ip -4 route show scope link` shows it, e.g. `192.168.50.0/24`;
-`./install.sh` also prints the exact commands for your network). With a wrong network the
-Sonos shows up in the list, but after you pick it, it stays silent and disappears in ~30 s.
+The script checks what is missing and offers to install it (packages, Avahi), adds the
+firewall rules for your home network if ufw or firewalld is on, restarts audio (music stops for a
+few seconds) and checks that the Sonos showed up. Anything that needs `sudo` is asked first;
+`./install.sh -y` says yes to everything. If something breaks later (a package removed, Avahi
+off, the firewall blocking the Sonos), the OutSound window says what's wrong and offers a fix.
+
+**Firewall by hand.** Without the first rule the Sonos won't play, without the second its buttons
+won't work. Replace `192.168.1.0/24` with your home network: the one of the interface in
+`ip -4 route show default` (`ip -4 route show scope link dev wlan0`, e.g. `192.168.50.0/24`).
+With a wrong network the Sonos shows up in the list, but after you pick it, it stays silent and
+disappears in ~30 s.
 
 ```sh
 sudo ufw allow from 192.168.1.0/24 proto udp to any port 6001:6010 comment 'AirPlay (PipeWire RAOP)'
 sudo ufw allow from 192.168.1.0/24 proto tcp to any port 3689 comment 'AirPlay DACP (Sonos buttons)'
 ```
 
-**Restart audio.** Music stops for a few seconds, then the Sonos shows up among the outputs.
+**Restart audio by hand.** `reset-failed` is needed if PipeWire failed to start before.
 
 ```sh
+systemctl --user reset-failed pipewire.socket pipewire.service
 systemctl --user restart pipewire pipewire-pulse wireplumber
 ```
 
@@ -90,7 +97,7 @@ play and pause control the player (a browser, say). To see what the service rece
 ## After a PipeWire update
 
 The fixed module is built for one specific PipeWire version. After the `pipewire` package is
-updated, run `./install.sh` again and restart audio.
+updated, run `./install.sh` again.
 
 If the script says the `raop-retransmit` or `rtp-timestamp-continuity` fix can't be applied,
 the new PipeWire most likely includes it already. Remove it from `fix/build-module.sh`.
@@ -145,20 +152,26 @@ cd outsound
 ./install.sh
 ```
 
-**Firewall.** Pokud ho máš zapnutý, povol Sonosu přístup k počítači. Bez prvního pravidla se
-Sonos nepřipojí, bez druhého nefungují jeho tlačítka. Adresu `192.168.1.0/24` nahraď rozsahem
-své domácí sítě (ukáže ho `ip -4 route show scope link`, třeba `192.168.50.0/24`; přesné příkazy
-pro tvou síť vypíše i `./install.sh`). Se špatnou sítí se Sonos v seznamu objeví, ale po výběru
-mlčí a asi za 30 s zmizí.
+Skript zkontroluje, co chybí, a nabídne instalaci (balíčky, Avahi). Když běží ufw nebo
+firewalld, přidá pravidla pro tvou domácí síť. Nakonec restartuje zvuk (hudba se na pár sekund
+přeruší) a ověří, že se Sonos objevil. Na všechno, co potřebuje `sudo`, se nejdřív zeptá;
+`./install.sh -y` odpoví na všechno ano. Když se později něco pokazí (odinstalovaný balíček,
+vypnuté Avahi, firewall blokuje Sonos), okno OutSound napíše, co je špatně, a nabídne opravu.
+
+**Firewall ručně.** Bez prvního pravidla Sonos nehraje, bez druhého nefungují jeho tlačítka.
+Adresu `192.168.1.0/24` nahraď svou domácí sítí: tou rozhraní z `ip -4 route show default`
+(`ip -4 route show scope link dev wlan0`, třeba `192.168.50.0/24`). Se špatnou sítí se Sonos
+v seznamu objeví, ale po výběru mlčí a asi za 30 s zmizí.
 
 ```sh
 sudo ufw allow from 192.168.1.0/24 proto udp to any port 6001:6010 comment 'AirPlay (PipeWire RAOP)'
 sudo ufw allow from 192.168.1.0/24 proto tcp to any port 3689 comment 'AirPlay DACP (Sonos buttons)'
 ```
 
-**Restart zvuku.** Hudba se na pár sekund přeruší, pak se Sonos objeví mezi výstupy.
+**Restart zvuku ručně.** `reset-failed` je potřeba, když se PipeWire předtím nespustil.
 
 ```sh
+systemctl --user reset-failed pipewire.socket pipewire.service
 systemctl --user restart pipewire pipewire-pulse wireplumber
 ```
 
@@ -200,7 +213,7 @@ ovládají přehrávač (třeba prohlížeč). Co služba dostala, ukáže `jour
 ## Po aktualizaci PipeWire
 
 Opravený modul je přeložený pro konkrétní verzi PipeWire. Po aktualizaci balíčku `pipewire`
-spusť znovu `./install.sh` a restartuj zvuk.
+spusť znovu `./install.sh`.
 
 Pokud skript napíše, že se oprava `raop-retransmit` nebo `rtp-timestamp-continuity` nedá použít,
 nová verze PipeWire ji nejspíš už obsahuje. Odstraň ji ze skriptu `fix/build-module.sh`.

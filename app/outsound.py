@@ -9,6 +9,8 @@ The buffer is the raop.latency.ms rule in
 import json
 import os
 import re
+import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -219,6 +221,126 @@ def write_buffer_ms(ms):
     os.replace(tmp, CONF)
 
 
+# ---- health checks: what is missing for the Sonos to play, and how to fix it -----
+
+AUDIO_UNITS = ["pipewire.socket", "pipewire.service", "pipewire-pulse.socket",
+               "pipewire-pulse.service", "wireplumber.service"]
+# reset-failed first: after a failed start (start-limit-hit) a plain restart is refused
+RESTART_AUDIO = ("systemctl --user reset-failed " + " ".join(AUDIO_UNITS) + " 2>/dev/null; "
+                 "systemctl --user restart pipewire.service pipewire-pulse.service wireplumber.service")
+VANISH_WINDOW = 90   # s: an output that disappears this soon after being picked is suspicious
+
+
+def active(unit, user=False):
+    return run("systemctl", *(["--user"] if user else []), "is-active", unit).strip() == "active"
+
+
+def has_raop_module():
+    dirs = [run("pkg-config", "--variable=moduledir", "libpipewire-0.3").strip(),
+            "/usr/lib/pipewire-0.3", "/usr/lib64/pipewire-0.3",
+            "/usr/lib/x86_64-linux-gnu/pipewire-0.3", "/usr/lib/aarch64-linux-gnu/pipewire-0.3"]
+    return any(d and os.path.exists(os.path.join(d, "libpipewire-module-raop-discover.so"))
+               for d in dirs)
+
+
+def home_network():
+    """The network of the interface with the default route, e.g. 192.168.50.0/24.
+    (Not the first private network: Docker, VPN or libvirt bridges sort before it.)"""
+    m = re.search(r"\bdev (\S+)", run("ip", "-4", "route", "show", "default"))
+    if not m:
+        return None
+    for line in run("ip", "-4", "route", "show", "scope", "link", "dev", m.group(1)).splitlines():
+        if line and "/" in line.split()[0]:
+            return line.split()[0]
+    return None
+
+
+def firewall():
+    return "ufw" if active("ufw") else "firewalld" if active("firewalld") else None
+
+
+def firewall_rules(fw, net):
+    """Shell command (run as root) that lets the Sonos in."""
+    if fw == "ufw":   # ufw skips rules that already exist
+        return (f"ufw allow from {net} proto udp to any port 6001:6010 comment 'AirPlay (PipeWire RAOP)'"
+                f" && ufw allow from {net} proto tcp to any port 3689 comment 'AirPlay DACP (Sonos buttons)'")
+    return (f"firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address={net} "
+            "port port=6001-6010 protocol=udp accept'"
+            f" && firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address={net} "
+            "port port=3689 protocol=tcp accept' && firewall-cmd --reload")
+
+
+def as_root(cmd):
+    """cmd run as root through the desktop's password dialog (pkexec), or None."""
+    return f"pkexec sh -c {shlex.quote(cmd)}" if shutil.which("pkexec") else None
+
+
+class Problem:
+    def __init__(self, text, fix_label=None, fix=None, restarts=False, manual=None):
+        self.text = text                # what is wrong
+        self.fix_label = fix_label      # button text (None: no button)
+        self.fix = fix                  # shell command, or ENABLE_AIRPLAY
+        self.restarts = restarts        # the fix interrupts the sound
+        self.manual = manual            # command for a terminal when there is no button
+
+
+ENABLE_AIRPLAY = object()
+
+
+def root_problem(text, root_cmd, manual, restart=False):
+    fix = as_root(root_cmd) if root_cmd else None
+    if fix and restart:
+        fix = f"{fix} && {{ {RESTART_AUDIO}; }}"
+    return Problem(text, tr("Opravit", "Fix") if fix else None, fix, restarts=restart,
+                   manual=None if fix else manual)
+
+
+def find_problem():
+    """The first thing that stops the Sonos from playing, or None."""
+    if not active("pipewire.service", user=True):
+        return Problem(tr("Zvuk neběží (PipeWire se nespustil).",
+                          "Audio is not running (PipeWire failed to start)."),
+                       tr("Spustit zvuk", "Start audio"), RESTART_AUDIO)
+    if not has_raop_module():
+        return root_problem(
+            tr("Chybí balíček pipewire-zeroconf, bez něj se Sonos nenajde.",
+               "The pipewire-zeroconf package is missing; without it the Sonos can't be found."),
+            "pacman -S --needed --noconfirm pipewire-zeroconf" if shutil.which("pacman") else None,
+            "sudo pacman -S --needed pipewire-zeroconf", restart=True)
+    if read_buffer_ms() is None:
+        return Problem(tr("Výstupy AirPlay (Sonos) nejsou zapnuté.",
+                          "AirPlay outputs (Sonos) are not enabled."),
+                       tr("Zapnout", "Enable"), ENABLE_AIRPLAY, restarts=True)
+    if not active("avahi-daemon"):
+        return root_problem(
+            tr("Neběží avahi-daemon, bez něj se Sonos v síti nenajde.",
+               "avahi-daemon is not running; without it the Sonos can't be found."),
+            "systemctl enable --now avahi-daemon", "sudo systemctl enable --now avahi-daemon")
+    return None
+
+
+def vanished_problem(addr):
+    """The Sonos was picked and its output disappeared soon after (runs in a thread)."""
+    try:
+        socket.create_connection(addr, timeout=2).close()
+    except OSError:
+        return Problem(tr("Sonos přestal odpovídat. Je zapnutý a připojený k síti?",
+                          "The Sonos stopped answering. Is it on and connected to the network?"))
+    fw, net = firewall(), home_network()
+    if fw and net:
+        rules = firewall_rules(fw, net)
+        return root_problem(
+            tr(f"Sonos zmizel krátce po výběru, i když odpovídá. Nejspíš ho blokuje firewall ({fw}): "
+               f"je potřeba povolit síť {net}.",
+               f"The Sonos disappeared soon after it was picked although it answers. The firewall ({fw}) "
+               f"is probably blocking it: the network {net} needs to be allowed."),
+            rules, "sudo sh -c " + shlex.quote(rules), restart=True)
+    return Problem(tr("Sonos zmizel krátce po výběru, i když odpovídá. Neblokuje počítač firewall "
+                      "(UDP 6001–6010 ze Sonosu)?",
+                      "The Sonos disappeared soon after it was picked although it answers. Is a firewall "
+                      "blocking it (UDP 6001–6010 from the Sonos)?"))
+
+
 # ---- window ----------------------------------------------------------------
 
 class Window(QWidget):
@@ -238,6 +360,27 @@ class Window(QWidget):
         self.search_pending = False
 
         root = QVBoxLayout(self)
+
+        # 0) what is wrong + a button that fixes it (hidden when all is well)
+        self.problem = None
+        self.problem_until = 0      # a "vanished" hint stays for a while
+        self.watch = None           # (sink name, addr, time) of a just-picked Sonos
+        self.vanished = None        # set by a background check: Problem
+        self.fixing = None          # running fix: "running", or its exit code
+        self.checks = 0
+        self.problem_box = QGroupBox()
+        self.problem_box.setStyleSheet("QGroupBox { background: #fff3cd; border: 1px solid #e0c25c;"
+                                       " border-radius: 6px; } QLabel { color: #533f03; }")
+        lay = QHBoxLayout(self.problem_box)
+        self.problem_text = QLabel()
+        self.problem_text.setWordWrap(True)
+        self.problem_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.problem_fix = QPushButton()
+        self.problem_fix.clicked.connect(self.on_fix)
+        lay.addWidget(self.problem_text, 1)
+        lay.addWidget(self.problem_fix)
+        self.problem_box.hide()
+        root.addWidget(self.problem_box)
 
         # 1) output
         box = QGroupBox(tr("Kam má hrát zvuk", "Where to play sound"))
@@ -308,6 +451,74 @@ class Window(QWidget):
         self.timer.timeout.connect(self.refresh)
         self.timer.start(2000)
 
+    # -- problems --
+    def update_problem(self, sinks):
+        names = {s["name"] for s in sinks}
+        if self.watch:
+            name, addr, since = self.watch
+            if time.monotonic() - since > VANISH_WINDOW:
+                self.watch = None
+            elif name not in names:
+                self.watch = None
+                threading.Thread(target=lambda: setattr(self, "vanished", vanished_problem(addr)),
+                                 daemon=True).start()
+        if self.vanished:
+            self.problem, self.vanished = self.vanished, None
+            self.problem_until = time.monotonic() + 120
+        if self.fixing == "running":
+            return
+        if self.fixing is not None:
+            ok, self.fixing = self.fixing == 0, None
+            self.problem, self.problem_until, self.checks = None, 0, 0
+            self.status.setText(tr("Opraveno.", "Fixed.") if ok else
+                                tr("Oprava se nepovedla nebo byla zrušena.", "The fix failed or was cancelled."))
+        if self.checks % 5 == 0:     # every 10 s
+            found = find_problem()
+            if found or time.monotonic() > self.problem_until:
+                self.problem = found
+        self.checks += 1
+        p = self.problem
+        self.problem_box.setVisible(p is not None)
+        if p:
+            text = p.text
+            if p.manual:
+                text += "\n" + tr("V terminálu: ", "In a terminal: ") + p.manual
+            self.problem_text.setText(text)
+            self.problem_fix.setVisible(bool(p.fix_label))
+            self.problem_fix.setText(p.fix_label or "")
+            self.problem_fix.setEnabled(True)
+
+    def on_fix(self):
+        p = self.problem
+        if not p or not p.fix or self.fixing == "running":
+            return
+        if p.restarts and QMessageBox.question(
+                self, "OutSound", p.text + "\n\n" + tr("Opravit? Zvuk se na pár sekund přeruší.",
+                                                       "Fix it? The sound will stop for a few seconds.")
+                ) != QMessageBox.StandardButton.Yes:
+            return
+        cmd = p.fix
+        if cmd is ENABLE_AIRPLAY:
+            try:
+                write_buffer_ms(DEFAULT_BUFFER_MS)
+            except OSError as e:
+                QMessageBox.warning(self, tr("Chyba", "Error"), str(e))
+                return
+            self.load_buffer()
+            cmd = RESTART_AUDIO
+        self.fixing = "running"
+        self.watch = None
+        self.problem_fix.setEnabled(False)
+        self.status.setText(tr("Opravuji…", "Fixing…"))
+
+        def work():
+            try:
+                code = subprocess.run(["sh", "-c", cmd]).returncode
+            except OSError:
+                code = 1
+            self.fixing = code
+        threading.Thread(target=work, daemon=True).start()
+
     # -- outputs --
     def refresh(self):
         self.default = run("pactl", "get-default-sink").strip()
@@ -315,6 +526,7 @@ class Window(QWidget):
                  if s["name"] == self.default or plugged_in(s)]
         sinks.sort(key=sort_key)
         check_reachable(sinks)
+        self.update_problem(sinks)
         if self.search_pending and not _search["running"]:
             self.search_pending = False
             self.search.setEnabled(True)
@@ -369,6 +581,8 @@ class Window(QWidget):
         return next((s for s in self.sinks if s["name"] == self.default), None)
 
     def on_select(self, name):
+        addr = airplay_addr({"name": name})
+        self.watch = (name, addr, time.monotonic()) if addr else None
         run("pactl", "set-default-sink", name)
         moved = 0
         for si in pactl_json("sink-inputs"):
@@ -448,10 +662,10 @@ class Window(QWidget):
             QMessageBox.warning(self, tr("Chyba", "Error"),
                                 tr("Nastavení se nepodařilo uložit:", "Could not save the setting:") + f"\n{e}")
             return
+        self.watch = None          # the outputs disappear for a moment: not a problem
         self.status.setText(tr("Restartuji zvuk…", "Restarting audio…"))
         self.apply.setEnabled(False)
-        subprocess.Popen(["systemctl", "--user", "restart",
-                          "pipewire.service", "pipewire-pulse.service", "wireplumber.service"])
+        subprocess.Popen(["sh", "-c", RESTART_AUDIO])
         QTimer.singleShot(4000, lambda: self.status.setText(
             tr("Hotovo. Sonos se znovu objeví do pár sekund.",
                "Done. Sonos will be back in a few seconds.")))

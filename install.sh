@@ -1,43 +1,93 @@
 #!/bin/sh
-# Installs everything for the current user (no sudo):
+# Installs everything for the current user, so that it works on the first try:
+#   0. checks what is missing (packages, Avahi) and offers to install it
 #   1. AirPlay outputs in PipeWire (Sonos found automatically on the home network)
 #   2. the fixed raop-sink module (no dropouts), built for the installed PipeWire
 #   3. the "OutSound" app (menu entry + ~/.local/bin/outsound)
 #   4. outsound-buttons: volume/play buttons on the Sonos during AirPlay (user service)
-# The firewall rules need sudo; see README.md.
+#   5. firewall rules for the real home network (ufw / firewalld), if a firewall is on
+#   6. restarts the audio and checks that the Sonos outputs appeared
+# Everything that needs sudo is asked first; `./install.sh -y` answers yes to all.
 set -e
 cd "$(dirname "$0")"
 
-missing=
-python3 -c 'import PyQt6.QtWidgets' 2>/dev/null || missing="$missing python-pyqt6"
-for c in gcc pkg-config git; do command -v $c >/dev/null || missing="$missing base-devel git"; done
-pkg-config --exists libpipewire-0.3 openssl 2>/dev/null || missing="$missing pipewire openssl"
-# raop-discover.conf loads this module as mandatory: without it PipeWire won't start at all
-# (no sound, no outputs). On Arch it is in the pipewire-zeroconf package.
-pw_moddir=$(pkg-config --variable=moduledir libpipewire-0.3 2>/dev/null || echo /usr/lib/pipewire-0.3)
-[ -e "$pw_moddir/libpipewire-module-raop-discover.so" ] || missing="$missing pipewire-zeroconf"
+YES=0
+case "$1" in -y|--yes) YES=1 ;; esac
+
+# ask "question" -> 0 for yes. Without a terminal (and without -y) the answer is no.
+ask() {
+    [ "$YES" = 1 ] && return 0
+    [ -t 0 ] || return 1
+    printf '%s [A/n] ' "$1"
+    read -r answer || return 1
+    case "$answer" in [nN]*) return 1 ;; *) return 0 ;; esac
+}
+
+need_sudo() {   # print the command, run it if the user agrees; 1 = not done
+    echo "   sudo $*"
+    if ask "   Spustit teď?"; then sudo "$@"; else return 1; fi
+}
+
+# ---- 0. what is missing -----------------------------------------------------
+pw_moddir() {
+    pkg-config --variable=moduledir libpipewire-0.3 2>/dev/null || echo /usr/lib/pipewire-0.3
+}
+check_missing() {
+    missing=
+    python3 -c 'import PyQt6.QtWidgets' 2>/dev/null || missing="$missing python-pyqt6"
+    for c in gcc make pkg-config; do command -v $c >/dev/null || { missing="$missing base-devel"; break; }; done
+    command -v git >/dev/null || missing="$missing git"
+    { command -v pipewire >/dev/null && pkg-config --exists libpipewire-0.3 2>/dev/null; } || missing="$missing pipewire"
+    pkg-config --exists openssl 2>/dev/null || missing="$missing openssl"
+    # raop-discover and raop-sink are not in "pipewire" on Arch, but in pipewire-zeroconf.
+    # Without raop-discover PipeWire would not start at all (no sound).
+    [ -e "$(pw_moddir)/libpipewire-module-raop-discover.so" ] || missing="$missing pipewire-zeroconf"
+    command -v pactl >/dev/null || missing="$missing libpulse"
+    command -v avahi-browse >/dev/null || missing="$missing avahi"
+    return 0
+}
+
+echo "== 0/6 Kontrola balíčků"
+check_missing
 if [ -n "$missing" ]; then
-    echo "Nejdřív doinstaluj balíčky:" >&2
-    echo "  sudo pacman -S --needed python-pyqt6 base-devel git openssl pipewire-zeroconf" >&2
-    exit 1
+    echo "Chybí balíčky:$missing"
+    if command -v pacman >/dev/null; then
+        # shellcheck disable=SC2086
+        need_sudo pacman -S --needed $missing || true
+        check_missing
+    fi
+    if [ -n "$missing" ]; then
+        echo "Bez nich to nebude fungovat. Nainstaluj je (Arch/CachyOS: sudo pacman -S --needed$missing)" >&2
+        echo "a spusť ./install.sh znovu." >&2
+        exit 1
+    fi
 fi
+echo "   balíčky v pořádku"
 if ! systemctl is-active --quiet avahi-daemon 2>/dev/null; then
-    echo "Pozor: avahi-daemon neběží, Sonos se v síti nenajde. Zapni ho:" >&2
-    echo "  sudo systemctl enable --now avahi-daemon" >&2
+    echo "avahi-daemon neběží: bez něj se Sonos v síti nenajde."
+    need_sudo systemctl enable --now avahi-daemon ||
+        echo "   Bez Avahi se Sonos nenajde. Zapni ho později stejným příkazem." >&2
 fi
 
-echo "== 1/4 AirPlay výstupy"
+# ---- 1. AirPlay outputs -----------------------------------------------------
+echo "== 1/6 AirPlay výstupy"
 conf="$HOME/.config/pipewire/pipewire.conf.d/raop-discover.conf"
-if [ -e "$conf" ]; then
-    echo "   $conf už existuje, nechávám ho být"
-else
+if [ ! -e "$conf" ]; then
     install -Dm644 config/raop-discover.conf "$conf"
+elif grep -q 'libpipewire-module-raop-discover' "$conf" && ! grep -q 'ifexists' "$conf"; then
+    # older install: make the module optional, so that PipeWire still starts without it
+    sed -i 's/^\([[:space:]]*\)\({[[:space:]]*name = libpipewire-module-raop-discover\)[[:space:]]*$/\1\2\n\1    flags = [ ifexists nofail ]/' "$conf"
+    echo "   $conf: modul je teď volitelný (flags = [ ifexists nofail ])"
+else
+    echo "   $conf už existuje, nechávám ho být"
 fi
 
-echo "== 2/4 Opravený modul raop-sink (stahuje zdroj PipeWire, chvíli to trvá)"
+# ---- 2. fixed module --------------------------------------------------------
+echo "== 2/6 Opravený modul raop-sink (stahuje zdroj PipeWire, chvíli to trvá)"
 fix/build-module.sh --install >/dev/null
 
-echo "== 3/4 Aplikace OutSound"
+# ---- 3. app -----------------------------------------------------------------
+echo "== 3/6 Aplikace OutSound"
 # Older versions were called "Zvuk" (sonos-zvuk, sonos-tlacitka): remove them.
 systemctl --user disable --now sonos-tlacitka >/dev/null 2>&1 || true
 rm -f "$HOME/.local/bin/sonos-zvuk" "$HOME/.local/bin/sonos-tlacitka" \
@@ -62,7 +112,8 @@ Keywords[cs]=sonos;airplay;zvuk;výstup;hlasitost;reproduktor;
 EOF
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 
-echo "== 4/4 Tlačítka na Sonosu (služba outsound-buttons)"
+# ---- 4. buttons -------------------------------------------------------------
+echo "== 4/6 Tlačítka na Sonosu (služba outsound-buttons)"
 install -Dm755 app/outsound-buttons.py "$HOME/.local/bin/outsound-buttons"
 mkdir -p "$HOME/.config/systemd/user"
 cat > "$HOME/.config/systemd/user/outsound-buttons.service" <<EOF
@@ -82,24 +133,68 @@ systemctl --user daemon-reload
 systemctl --user enable outsound-buttons >/dev/null 2>&1
 systemctl --user restart outsound-buttons
 
-# Firewall: print the rules for the actual home network (not a fixed 192.168.1.0/24).
-net=$(ip -4 route show scope link 2>/dev/null | awk '$1 ~ /^(10|172|192\.168)\./ && $1 ~ /\// {print $1; exit}')
-[ -n "$net" ] || net="192.168.1.0/24"
+# ---- 5. firewall ------------------------------------------------------------
+echo "== 5/6 Firewall"
+# The home network = the network of the interface with the default route (not the
+# first private network in the list: Docker, VPN or libvirt bridges sort before it).
+dev=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i+1); exit}}')
+net=
+[ -n "$dev" ] && net=$(ip -4 route show scope link dev "$dev" 2>/dev/null | awk '$1 ~ /\// {print $1; exit}')
 if systemctl is-active --quiet ufw 2>/dev/null; then
-    echo
-    echo "Firewall ufw je zapnutý. Bez těchto pravidel Sonos nehraje (zmizí ~30 s po výběru):"
-    echo "  sudo ufw allow from $net proto udp to any port 6001:6010 comment 'AirPlay (PipeWire RAOP)'"
-    echo "  sudo ufw allow from $net proto tcp to any port 3689 comment 'AirPlay DACP (Sonos buttons)'"
+    fw=ufw
 elif systemctl is-active --quiet firewalld 2>/dev/null; then
-    echo
-    echo "Firewall firewalld je zapnutý. Bez těchto pravidel Sonos nehraje (zmizí ~30 s po výběru):"
-    echo "  sudo firewall-cmd --permanent --zone=home --add-source=$net"
-    echo "  sudo firewall-cmd --permanent --zone=home --add-port=6001-6010/udp"
-    echo "  sudo firewall-cmd --permanent --zone=home --add-port=3689/tcp"
-    echo "  sudo firewall-cmd --reload"
+    fw=firewalld
+else
+    fw=
+fi
+if [ -z "$fw" ]; then
+    echo "   ufw ani firewalld neběží, není co nastavovat."
+elif [ -z "$net" ]; then
+    echo "   Nepodařilo se zjistit domácí síť (žádná výchozí trasa). Pravidla nastav podle README." >&2
+else
+    echo "   Firewall $fw je zapnutý. Bez pravidel pro tvou síť ($net, rozhraní $dev)"
+    echo "   Sonos po výběru mlčí a asi za 30 s zmizí a nefungují jeho tlačítka."
+    if [ "$fw" = ufw ]; then
+        # ufw skips rules that already exist
+        need_sudo sh -c "ufw allow from $net proto udp to any port 6001:6010 comment 'AirPlay (PipeWire RAOP)' && ufw allow from $net proto tcp to any port 3689 comment 'AirPlay DACP (Sonos buttons)'" ||
+            echo "   Bez pravidel Sonos hrát nebude. Viz README, Firewall." >&2
+    else
+        # rich rules in the default zone: only this network, zones stay as they are
+        need_sudo sh -c "firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=$net port port=6001-6010 protocol=udp accept' && firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=$net port port=3689 protocol=tcp accept' && firewall-cmd --reload" ||
+            echo "   Bez pravidel Sonos hrát nebude. Viz README, Firewall." >&2
+    fi
 fi
 
-echo
-echo "Hotovo. Zbývá restartovat zvuk (hudba se na pár sekund přeruší):"
-echo "  systemctl --user restart pipewire pipewire-pulse wireplumber"
-echo "Pak spusť z nabídky aplikaci „OutSound“."
+# ---- 6. restart and check ---------------------------------------------------
+echo "== 6/6 Restart zvuku"
+units="pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service wireplumber.service"
+echo "   Nové nastavení platí až po restartu zvuku (hudba se na pár sekund přeruší)."
+if ask "   Restartovat zvuk teď?"; then
+    # reset-failed: after a failed start (start-limit-hit) a plain restart is refused
+    # shellcheck disable=SC2086
+    systemctl --user reset-failed $units 2>/dev/null || true
+    systemctl --user restart pipewire pipewire-pulse wireplumber || true
+    printf '   Čekám na výstupy AirPlay'
+    n=0
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 1; printf '.'
+        n=$(pactl list sinks short 2>/dev/null | grep -c raop_sink || true)
+        [ "$n" -gt 0 ] && break
+    done
+    echo
+    if ! systemctl --user is-active --quiet pipewire; then
+        echo "   PipeWire se nespustil. Log: journalctl --user -u pipewire -n 30" >&2
+        exit 1
+    elif [ "$n" -gt 0 ]; then
+        echo "   Výstupů AirPlay: $n. Hotovo, spusť z nabídky aplikaci „OutSound“."
+    else
+        echo "   Zvuk běží, ale AirPlay výstup zatím žádný. Je Sonos zapnutý a ve stejné síti?"
+        echo "   Zkus avahi-browse -rt _raop._tcp. Aplikace „OutSound“ taky napoví, co chybí."
+    fi
+else
+    echo
+    echo "Hotovo. Zbývá restartovat zvuk:"
+    echo "  systemctl --user reset-failed $units"
+    echo "  systemctl --user restart pipewire pipewire-pulse wireplumber"
+    echo "Pak spusť z nabídky aplikaci „OutSound“."
+fi
