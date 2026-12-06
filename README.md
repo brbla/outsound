@@ -28,7 +28,7 @@ troubleshooting) is in Czech: [docs/navod.md](docs/navod.md).
 For CachyOS and Arch with PipeWire. The computer must be on the same network as the Sonos.
 
 ```sh
-sudo pacman -S --needed python-pyqt6 base-devel git openssl
+sudo pacman -S --needed python-pyqt6 base-devel git openssl pipewire-zeroconf
 git clone https://github.com/brbla/outsound.git
 cd outsound
 ./install.sh
@@ -137,7 +137,7 @@ Příběh, co se rozbilo a jak se to opravilo:
 Postup platí pro CachyOS a Arch s PipeWire. Počítač musí být ve stejné síti jako Sonos.
 
 ```sh
-sudo pacman -S --needed python-pyqt6 base-devel git openssl
+sudo pacman -S --needed python-pyqt6 base-devel git openssl pipewire-zeroconf
 git clone https://github.com/brbla/outsound.git
 cd outsound
 ./install.sh

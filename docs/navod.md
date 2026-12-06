@@ -9,7 +9,7 @@ Reproduktory Sonos (i IKEA Symfonisk) fungují jako běžný zvukový výstup Li
 Na Archu a CachyOS můžete kroky 1 a 4 přeskočit a nainstalovat [OutSound](https://github.com/brbla/outsound). Instalační skript zapne AirPlay výstupy, přeloží a nainstaluje opravený modul se všemi opravami z kroku 4 a přidá jednoduchou aplikaci a službu pro tlačítka na reproduktoru. Firewall z kroku 2 nastavte ručně.
 
 ```
-sudo pacman -S --needed python-pyqt6 base-devel git openssl
+sudo pacman -S --needed python-pyqt6 base-devel git openssl pipewire-zeroconf
 git clone https://github.com/brbla/outsound.git
 cd outsound
 ./install.sh

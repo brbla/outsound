@@ -12,10 +12,18 @@ missing=
 python3 -c 'import PyQt6.QtWidgets' 2>/dev/null || missing="$missing python-pyqt6"
 for c in gcc pkg-config git; do command -v $c >/dev/null || missing="$missing base-devel git"; done
 pkg-config --exists libpipewire-0.3 openssl 2>/dev/null || missing="$missing pipewire openssl"
+# raop-discover.conf loads this module as mandatory: without it PipeWire won't start at all
+# (no sound, no outputs). On Arch it is in the pipewire-zeroconf package.
+pw_moddir=$(pkg-config --variable=moduledir libpipewire-0.3 2>/dev/null || echo /usr/lib/pipewire-0.3)
+[ -e "$pw_moddir/libpipewire-module-raop-discover.so" ] || missing="$missing pipewire-zeroconf"
 if [ -n "$missing" ]; then
     echo "Nejdřív doinstaluj balíčky:" >&2
-    echo "  sudo pacman -S --needed python-pyqt6 base-devel git openssl" >&2
+    echo "  sudo pacman -S --needed python-pyqt6 base-devel git openssl pipewire-zeroconf" >&2
     exit 1
+fi
+if ! systemctl is-active --quiet avahi-daemon 2>/dev/null; then
+    echo "Pozor: avahi-daemon neběží, Sonos se v síti nenajde. Zapni ho:" >&2
+    echo "  sudo systemctl enable --now avahi-daemon" >&2
 fi
 
 echo "== 1/4 AirPlay výstupy"
