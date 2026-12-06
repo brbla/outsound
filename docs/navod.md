@@ -6,10 +6,10 @@ Reproduktory Sonos (i IKEA Symfonisk) fungují jako běžný zvukový výstup Li
 
 ## Rychlá cesta: aplikace OutSound
 
-Na Archu a CachyOS můžete kroky 1 a 4 přeskočit a nainstalovat [OutSound](https://github.com/brbla/outsound). Instalační skript zapne AirPlay výstupy, přeloží a nainstaluje opravený modul se všemi opravami z kroku 4 a přidá jednoduchou aplikaci a službu pro tlačítka na reproduktoru. Firewall z kroku 2 nastavte ručně.
+Na Archu a CachyOS můžete kroky 1 a 4 přeskočit a nainstalovat [OutSound](https://github.com/brbla/outsound). Instalační skript zapne AirPlay výstupy, přeloží a nainstaluje opravený modul se všemi opravami z kroku 4 a přidá jednoduchou aplikaci a službu pro tlačítka na reproduktoru. Předtím zkontroluje, co chybí, a nabídne instalaci; když běží ufw nebo firewalld, nabídne i pravidla z kroku 2 pro vaši síť. Nakonec restartuje zvuk a ověří, že se Sonos objevil.
 
 ```
-sudo pacman -S --needed python-pyqt6 base-devel git openssl
+sudo pacman -S --needed python-pyqt6 base-devel git openssl pipewire-zeroconf
 git clone https://github.com/brbla/outsound.git
 cd outsound
 ./install.sh
@@ -24,7 +24,7 @@ PipeWire najde reproduktory AirPlay v síti přes mDNS (Avahi) a pro každý vyt
 
 Potřebujete:
 
-- PipeWire 1.0 nebo novější s moduly `raop-discover` a `raop-sink` (na Archu jsou v balíčku `pipewire`, na Debianu/Ubuntu v `libspa-0.2-modules` / `pipewire`) a běžící `avahi-daemon`.
+- PipeWire 1.0 nebo novější s moduly `raop-discover` a `raop-sink` (na Archu je `raop-discover` v balíčku `pipewire-zeroconf`, který se s PipeWire neinstaluje, na Debianu/Ubuntu v `libspa-0.2-modules` / `pipewire`) a běžící `avahi-daemon`.
 - Počítač a Sonos ve stejné síti (stejná podsíť, mDNS mezi nimi neblokované).
 - Přístup ke `sudo` kvůli firewallu.
 
@@ -48,6 +48,7 @@ Vytvořte soubor `~/.config/pipewire/pipewire.conf.d/raop-discover.conf` s tímt
 ```
 context.modules = [
     {   name = libpipewire-module-raop-discover
+        flags = [ ifexists nofail ]
         args = {
             stream.rules = [
                 {   matches = [ { raop.hostname = "~Sonos.*" } ]
@@ -77,7 +78,7 @@ Poslední příkaz by měl vypsat řádky `raop_sink.…` pro každé AirPlay za
 
 Sonos se během přehrávání připojuje zpátky na UDP porty 6001 a 6002 počítače. Když mu firewall odpovědi zahodí, spojení se naváže, ale reproduktor nezačne hrát a po chvíli ho zavře. V logu PipeWire je pak `setup status: 500` nebo `error -32`.
 
-Zjistěte, jestli máte firewall zapnutý, a povolte porty jen pro domácí síť (`192.168.1.0/24` nahraďte svou):
+Zjistěte, jestli máte firewall zapnutý, a povolte porty jen pro domácí síť (`192.168.1.0/24` nahraďte svou: síť rozhraní z `ip -4 route show default`, vypíše ji `ip -4 route show scope link dev wlan0`, třeba `192.168.50.0/24`; první soukromá síť v seznamu to být nemusí, Docker nebo VPN mají vlastní):
 
 ```
 # ufw (Ubuntu, CachyOS, Manjaro…)
@@ -422,6 +423,8 @@ Patch pro PipeWire 1.6.12 (`raop-dacp.patch`, jen pro tlačítka, aplikuje se po
 | Žádný `raop_sink` v seznamu | neběží Avahi, nebo je Sonos v jiné podsíti | `systemctl status avahi-daemon`, `avahi-browse -rt _raop._tcp` |
 | Hraje jiný reproduktor, Sonos mlčí | výstup podle místnosti je HomePod nebo Apple TV | krok 3, pole `am=` |
 | `setup status: 500`, `error -32`, Sonos nezačne hrát | firewall zahazuje UDP 6001/6002 | krok 2 |
+| Sonos je v seznamu, po výběru mlčí a asi za 30 s zmizí | firewall, často pravidlo pro jinou síť (`192.168.1.0/24` místo vlastní) | krok 2, `sudo ufw status` |
+| Po instalaci nehraje vůbec nic, PipeWire neběží (`could not load mandatory module "libpipewire-module-raop-discover"`) | chybí balíček s modulem (Arch: `pipewire-zeroconf`) | doinstalovat, `systemctl --user reset-failed pipewire.socket pipewire.service` a restart PipeWire (sám `restart` nestačí, `start-limit-hit`); v kroku 1 pomůže `flags = [ ifexists nofail ]` |
 | `No such entity` u výstupu, který před chvílí existoval | po neúspěšném spojení PipeWire výstup zruší a sám ho znovu nevytvoří | `systemctl --user restart pipewire pipewire-pulse wireplumber` |
 | Chvíli hraje, pak minuty ticho, Sonos hlásí PLAYING | PipeWire neodpovídá na žádosti o ztracené pakety | krok 4 |
 | Sonos zmlkne po spuštění mikrofonu, stisku kláves hlasitosti nebo zapnutí zrcadlení na monitor, hlásí PLAYING | PipeWire přepne časovač a časové značky skočí (v logu `timestamp: expected … != actual …`) | krok 4 |
