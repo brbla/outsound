@@ -82,6 +82,23 @@ systemctl --user daemon-reload
 systemctl --user enable outsound-buttons >/dev/null 2>&1
 systemctl --user restart outsound-buttons
 
+# Firewall: print the rules for the actual home network (not a fixed 192.168.1.0/24).
+net=$(ip -4 route show scope link 2>/dev/null | awk '$1 ~ /^(10|172|192\.168)\./ && $1 ~ /\// {print $1; exit}')
+[ -n "$net" ] || net="192.168.1.0/24"
+if systemctl is-active --quiet ufw 2>/dev/null; then
+    echo
+    echo "Firewall ufw je zapnutý. Bez těchto pravidel Sonos nehraje (zmizí ~30 s po výběru):"
+    echo "  sudo ufw allow from $net proto udp to any port 6001:6010 comment 'AirPlay (PipeWire RAOP)'"
+    echo "  sudo ufw allow from $net proto tcp to any port 3689 comment 'AirPlay DACP (Sonos buttons)'"
+elif systemctl is-active --quiet firewalld 2>/dev/null; then
+    echo
+    echo "Firewall firewalld je zapnutý. Bez těchto pravidel Sonos nehraje (zmizí ~30 s po výběru):"
+    echo "  sudo firewall-cmd --permanent --zone=home --add-source=$net"
+    echo "  sudo firewall-cmd --permanent --zone=home --add-port=6001-6010/udp"
+    echo "  sudo firewall-cmd --permanent --zone=home --add-port=3689/tcp"
+    echo "  sudo firewall-cmd --reload"
+fi
+
 echo
 echo "Hotovo. Zbývá restartovat zvuk (hudba se na pár sekund přeruší):"
 echo "  systemctl --user restart pipewire pipewire-pulse wireplumber"

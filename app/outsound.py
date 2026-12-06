@@ -29,6 +29,9 @@ CONF_TEMPLATE = """\
 # The "OutSound" app (outsound) changes the number below.
 context.modules = [
     {   name = libpipewire-module-raop-discover
+        # Optional: if the module is missing (pipewire-zeroconf not installed),
+        # PipeWire keeps running instead of failing to start with no sound at all.
+        flags = [ ifexists nofail ]
         args = {
             stream.rules = [
                 {   matches = [ { raop.hostname = "~Sonos.*" } ]

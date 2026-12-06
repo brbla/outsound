@@ -36,7 +36,9 @@ cd outsound
 
 **Firewall.** If you have one enabled, let the Sonos reach the computer. Without the first rule
 the Sonos won't connect, without the second its buttons won't work. Replace `192.168.1.0/24`
-with your home network.
+with your home network (`ip -4 route show scope link` shows it, e.g. `192.168.50.0/24`;
+`./install.sh` also prints the exact commands for your network). With a wrong network the
+Sonos shows up in the list, but after you pick it, it stays silent and disappears in ~30 s.
 
 ```sh
 sudo ufw allow from 192.168.1.0/24 proto udp to any port 6001:6010 comment 'AirPlay (PipeWire RAOP)'
@@ -145,7 +147,9 @@ cd outsound
 
 **Firewall.** Pokud ho máš zapnutý, povol Sonosu přístup k počítači. Bez prvního pravidla se
 Sonos nepřipojí, bez druhého nefungují jeho tlačítka. Adresu `192.168.1.0/24` nahraď rozsahem
-své domácí sítě.
+své domácí sítě (ukáže ho `ip -4 route show scope link`, třeba `192.168.50.0/24`; přesné příkazy
+pro tvou síť vypíše i `./install.sh`). Se špatnou sítí se Sonos v seznamu objeví, ale po výběru
+mlčí a asi za 30 s zmizí.
 
 ```sh
 sudo ufw allow from 192.168.1.0/24 proto udp to any port 6001:6010 comment 'AirPlay (PipeWire RAOP)'
